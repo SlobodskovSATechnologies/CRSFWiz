@@ -24,7 +24,7 @@ V1.0.0 starts with device discovery and opens the parameter wizard directly.
 | :---: | :---: |
 | ![Write confirmation](docs/images/confirm.png) | ![Readback result](docs/images/readback.png) |
 
-*LCD previews: 384 × 192 PNG images (3× enlargement of the 128 × 64 LCD), generated from the script’s drawing calls using mocked EdgeTX APIs and synthetic device replies. They are not photographs or native EdgeTX simulator captures. All sample device identities and values are illustrative.*
+*LCD previews: scalable SVG illustrations styled as a monochrome LCD, redrawn from the existing mocked EdgeTX screens. These are not pixel-exact simulator captures or photographs; sample device identities and values are illustrative.*
 
 ## Features
 
@@ -71,16 +71,6 @@ README.md
 ## Release notes
 
 Initial single-file parameter wizard. Starts directly with device discovery. The Lua source is the original V1.0.0, unchanged. This release has no Topology menu.
-
-## Validation
-
-The host-side smoke test runs the actual Lua source using mock radio APIs, synthetic device frames and an LCD draw-call recorder. Run from the repository root with Lua 5.3/5.4 or `texlua`:
-
-```sh
-texlua tests/smoke.lua .
-```
-
-Tested in a host Lua runtime: discovery, collapsed/expanded folders, numeric edit, explicit confirmation, write/readback, and navigation. Physical radio compatibility, timing, memory and full protocol interoperability remain unverified.
 
 ## References
 
