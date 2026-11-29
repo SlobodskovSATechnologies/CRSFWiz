@@ -1,30 +1,36 @@
 # CRSFWiz — CRSF Parameters Wizard
 
-**Version 1.0.0** · EdgeTX · Lua · Monochrome radios
+**Version 1.1.0** · EdgeTX · Lua · Monochrome radios
 
 A lightweight CRSF device configuration tool for secured bench setups.
 
 ## Screenshots
 
-V1.0.0 starts with device discovery and opens the parameter wizard directly.
+### Parameters
 
-| Device discovery | Discovered devices |
+| Main menu | Discovered devices |
 | :---: | :---: |
-| ![Device discovery](docs/images/discovery.png) | ![Discovered devices](docs/images/devices.png) |
+| ![Main menu](docs/images/home.png) | ![Discovered devices](docs/images/devices.png) |
 
-| Collapsed parameter tree | Expanded parameter folder |
+| Parameter tree | Editing a numeric value |
 | :---: | :---: |
-| ![Collapsed parameter tree](docs/images/parameters.png) | ![Expanded parameter folder](docs/images/expanded.png) |
+| ![Parameter tree](docs/images/parameters.png) | ![Editing a numeric value](docs/images/edit.png) |
 
-| Parameter details | Editing a numeric value |
+| Readback result |
+| :---: |
+| ![Readback result](docs/images/readback.png) |
+
+### Topology
+
+| Topology scan | Logical reachability |
 | :---: | :---: |
-| ![Parameter details](docs/images/details.png) | ![Editing a numeric value](docs/images/edit.png) |
+| ![Topology scan](docs/images/topology-scan.png) | ![Logical reachability](docs/images/topology.png) |
 
-| Write confirmation | Readback result |
-| :---: | :---: |
-| ![Write confirmation](docs/images/confirm.png) | ![Readback result](docs/images/readback.png) |
+| Device identity details |
+| :---: |
+| ![Device identity details](docs/images/topology-details.png) |
 
-*LCD previews: scalable SVG illustrations styled as a monochrome LCD, redrawn from the existing mocked EdgeTX screens. These are not pixel-exact simulator captures or photographs; sample device identities and values are illustrative.*
+*LCD previews: PNG illustrations styled as a monochrome LCD (384 × 192 pixels), redrawn from the existing mocked EdgeTX screens. These are not pixel-exact simulator captures or photographs; sample device identities and values are illustrative.*
 
 ## Features
 
@@ -59,22 +65,58 @@ Copy the contents of the repository's `SCRIPTS` directory to the `SCRIPTS` direc
 
 To edit a value, select a device, open a parameter, edit it, explicitly confirm the write, then check the readback result. The tool does not guarantee delivery to or acceptance by a device.
 
+## Main menu
+
+- **Parameters** — the original parameter wizard, now in its own module.
+- **Topology** — read-only list/tree of devices that responded to discovery, with address and identity details. ENTER opens details; PAGE repeats discovery; RTN returns to the main menu. `!` means conflicting identity data was received for an address; `*` indicates a partial scan. Identical replies are counted, not duplicated.
+
+### Topology limitations
+
+The tree represents logical reachability from the radio, not physical links. Standard CRSF discovery responses do not describe neighboring devices, ports, routes or hop counts. The scan uses broadcast and selected directed probes; it is not an exhaustive address scan. Absence from the view does not prove a device is offline. Address collisions with indistinguishable replies cannot be detected. No routing configuration or custom protocol extensions are implemented.
+
 ## Repository layout
 
 ```text
-SCRIPTS/TOOLS/CRSFWiz.lua   # Standalone Lua tool
+SCRIPTS/TOOLS/
+├── CRSFWiz.lua            # Main menu and lazy loader
+└── CRSFWiz/
+    ├── Parameters.lua     # Parameter wizard
+    ├── Topology.lua       # Logical reachability view
+    ├── CRSF.lua           # Transport constants and device parser
+    └── GUI.lua            # LCD and navigation helpers
 docs/images/               # LCD previews and screenshot gallery
 tests/smoke.lua            # Host-side mock test
 README.md
 ```
 
+## Architecture
+
+The launcher loads `GUI.lua` once and loads `CRSF.lua` plus only the selected section when opened. Returning to the main menu removes the active section reference and requests garbage collection. The inactive section is not loaded. Modules use `loadScript(path, "tx")` to load source and avoid creating module `.luac` caches. EdgeTX may still manage the main tool's own cache. No extra Lua libraries are required on the radio. Actual RAM savings and load time on Boxer have not been measured.
+
 ## Release notes
 
-Initial single-file parameter wizard. Starts directly with device discovery. The Lua source is the original V1.0.0, unchanged. This release has no Topology menu.
+- Added main menu with Parameters and Topology.
+- Split the application into five Lua files with on-demand section loading.
+- Shared transport and LCD helpers; section-local state.
+- Retained the V1.0.0 parameter workflow and added a truncated-FLOAT guard.
+- Updated version labels and corrected the English menu label to `Parameters`.
+
+When upgrading from V1.0.0, replace the main Lua file and install the entire `CRSFWiz/` module directory together. Do not mix module versions.
+
+## Validation
+
+The host-side smoke test runs the actual Lua source using mock radio APIs, synthetic device frames and an LCD draw-call recorder. Run from the repository root with Lua 5.3/5.4 or `texlua`:
+
+```sh
+texlua tests/smoke.lua .
+```
+
+Tested in a host Lua runtime: discovery, collapsed/expanded folders, numeric edit, explicit confirmation, write/readback, and navigation. V1.1.0 additionally checks lazy-load order, topology discovery/details, rescan and module exit. Physical radio compatibility, timing, memory and full protocol interoperability remain unverified.
 
 ## References
 
 - [TBS CRSF specification](https://github.com/tbs-fpv/tbs-crsf-spec/blob/main/crsf.md)
 - [EdgeTX Lua reference](https://luadoc.edgetx.org/)
+- [Dynamic module loading](https://luadoc.edgetx.org/latest/programming/core-concepts/loading-code-modules-dynamically/)
 
 No license has been selected; add the intended license before public distribution.
