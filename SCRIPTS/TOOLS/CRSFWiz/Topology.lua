@@ -1,6 +1,6 @@
--- Read-only logical reachability view. V1.1.0
+-- Read-only logical reachability view. V1.1.1
 local C,G=...
-local HOST,PING,INFO,PROBES,hx=C.HOST,C.PING,C.INFO,C.PROBES,C.hx
+local HOST,INFO,hx=C.HOST,C.INFO,C.hx
 local ROWS,clamp,header,line,foot,wrap=G.ROWS,G.clamp,G.header,G.line,G.foot,G.wrap
 local S={}
 local function beginDiscovery()
@@ -10,31 +10,17 @@ end
 local function endDiscovery(partial)
   S.partial=partial; S.mode='topology'; S.sel=1
 end
-local function deviceInfo(d)
-  local dev=C.deviceInfo(d)
-  if not dev then return end
-  local prev=S.byAddr[dev.addr]
-  if prev then
-    prev.conflict=prev.conflict or prev.ident~=dev.ident or prev.name~=dev.name
-    prev.replies=prev.replies+1
-  else
-    dev.replies=1; S.byAddr[dev.addr]=dev; S.devices[#S.devices+1]=dev
-  end
-end
 local function receive()
   for j=1,6 do
     local c,d=C.pop()
     if not c then break end
-    if c==INFO and S.mode=='discover' then deviceInfo(d) end
+    if c==INFO and S.mode=='discover' then C.recordDevice(S,d) end
   end
 end
 local function tick()
   if S.mode~='discover' then return end
-  local now=getTime()
-  if now>=S.next and S.probe<=#PROBES and C.push(PING,{PROBES[S.probe],HOST}) then
-    S.probe=S.probe+1; S.next=now+70
-  end
-  if (S.probe>#PROBES and now>=S.next+350) or now-S.started>1500 then endDiscovery(S.probe<=#PROBES) end
+  local done,partial=C.probeDevices(S,getTime())
+  if done then endDiscovery(partial) end
 end
 local function topologyDetails(d)
   local a={}

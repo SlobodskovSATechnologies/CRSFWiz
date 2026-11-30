@@ -1,5 +1,5 @@
 -- TNS|CRSF Parameters Wizard|TNE
--- V1.1.0 | EdgeTX monochrome. Lazy-loaded sections.
+-- V1.1.1 | EdgeTX monochrome. Lazy-loaded sections.
 local ROOT='/SCRIPTS/TOOLS/CRSFWiz/'
 local selected,active,gui,err=1,nil,nil,nil
 local function load(name,...)
@@ -45,7 +45,7 @@ local function run(event)
     if enter then open() end
   end
   if active then return 0 end
-  lcd.clear(); gui.header('CRSF Wiz V1.1.0')
+  lcd.clear(); gui.header('CRSF Wiz V1.1.1')
   if err then
     gui.line(1,'Module load failed',false); local lines={}; gui.wrap(lines,err)
     for i=1,math.min(gui.ROWS-1,#lines) do gui.line(i+1,lines[i],false) end

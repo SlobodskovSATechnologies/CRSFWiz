@@ -1,6 +1,6 @@
 # CRSFWiz — CRSF Parameters Wizard
 
-**Version 1.1.0** · EdgeTX · Lua · Monochrome radios
+**Version 1.1.1** · EdgeTX · Lua · Monochrome radios
 
 A lightweight CRSF device configuration tool for secured bench setups.
 
@@ -30,7 +30,7 @@ A lightweight CRSF device configuration tool for secured bench setups.
 | :---: |
 | ![Device identity details](docs/images/topology-details.png) |
 
-*LCD previews: PNG illustrations styled as a monochrome LCD (384 × 192 pixels), redrawn from the existing mocked EdgeTX screens. These are not pixel-exact simulator captures or photographs; sample device identities and values are illustrative.*
+*These 384 × 192 LCD illustrations show screens from earlier releases with sample devices and values.*
 
 ## Features
 
@@ -38,7 +38,7 @@ A lightweight CRSF device configuration tool for secured bench setups.
 - Manually probe a device address in the parameter editor.
 - Read fragmented parameter entries and browse a hierarchical tree (folders collapsed initially).
 - Inspect supported numeric, selection, string, information and command parameters.
-- Confirm writes explicitly and verify values by readback; unsupported or invalid fields remain read-only.
+- Confirm writes explicitly and verify values by reading the parameter back from the device. Unsupported or invalid fields remain read-only.
 - Handle command status, confirmation and cancellation where supported by the device.
 
 ## Requirements
@@ -53,6 +53,8 @@ A lightweight CRSF device configuration tool for secured bench setups.
 
 Copy the contents of the repository's `SCRIPTS` directory to the `SCRIPTS` directory at the root of the radio SD card, preserving the directory structure. Open the radio's System / Tools menu and select **CRSF Parameters Wizard**. Only the `SCRIPTS` directory is needed on the radio.
 
+To upgrade to 1.1.1, copy both `CRSFWiz.lua` and the entire `CRSFWiz/` module directory to `/SCRIPTS/TOOLS/` on the radio.
+
 ## Controls
 
 | Input | Action |
@@ -64,6 +66,8 @@ Copy the contents of the repository's `SCRIPTS` directory to the `SCRIPTS` direc
 | RTN / EXIT | Return to the previous view or cancel |
 
 To edit a value, select a device, open a parameter, edit it, explicitly confirm the write, then check the readback result. The tool does not guarantee delivery to or acceptance by a device.
+
+An `!` beside a device address means the radio received conflicting identities at that address. You can inspect its parameters, but writes and commands are disabled. After resolving the address conflict, press PAGE in the device list to start a fresh discovery.
 
 ## Main menu
 
@@ -85,7 +89,8 @@ SCRIPTS/TOOLS/
     ├── CRSF.lua           # Transport constants and device parser
     └── GUI.lua            # LCD and navigation helpers
 docs/images/               # LCD previews and screenshot gallery
-tests/smoke.lua            # Host-side mock test
+tests/smoke.lua            # Host-side test entry point
+tests/protocol.lua         # Protocol regression cases run by smoke.lua
 README.md
 ```
 
@@ -95,23 +100,31 @@ The launcher loads `GUI.lua` once and loads `CRSF.lua` plus only the selected se
 
 ## Release notes
 
+### 1.1.1
+
+- Readback checks the responding device, the destination address and the decoded parameter before reporting success. The editor keeps addresses with conflicting identities read-only, including conflicts discovered during an edit.
+- Commands require a complete status, timeout and information string. Lost replies to START, CONFIRM or CANCEL trigger a status poll. Device-initiated updates can complete a command between polls or dismiss a pending confirmation.
+- Opening a device with zero parameters immediately displays the empty tree. A numbered `OUT_OF_RANGE` response ends the scan. Devices that omit the root entry can still expose numbered parameters.
+- String writes support up to 56 bytes of text, subject to the device's own limit.
+- Discovery waits for replies after the last ping, including when the transmit queue delays it. Topology marks scans that end with unsent probes as partial.
+
+### 1.1.0
+
 - Added main menu with Parameters and Topology.
 - Split the application into five Lua files with on-demand section loading.
 - Shared transport and LCD helpers; section-local state.
 - Retained the V1.0.0 parameter workflow and added a truncated-FLOAT guard.
 - Updated version labels and corrected the English menu label to `Parameters`.
 
-When upgrading from V1.0.0, replace the main Lua file and install the entire `CRSFWiz/` module directory together. Do not mix module versions.
-
 ## Validation
 
-The host-side smoke test runs the actual Lua source using mock radio APIs, synthetic device frames and an LCD draw-call recorder. Run from the repository root with Lua 5.3/5.4 or `texlua`:
+The test suite runs the Lua tool with mock radio APIs, synthetic CRSF frames and an LCD draw-call recorder. From the repository root, run
 
 ```sh
-texlua tests/smoke.lua .
+lua tests/smoke.lua .
 ```
 
-Tested in a host Lua runtime: discovery, collapsed/expanded folders, numeric edit, explicit confirmation, write/readback, and navigation. V1.1.0 additionally checks lazy-load order, topology discovery/details, rescan and module exit. Physical radio compatibility, timing, memory and full protocol interoperability remain unverified.
+The same command works with `texlua` in place of `lua`. The 1.1.1 suite passed on desktop Lua 5.2 and 5.4. It covers module loading, navigation, discovery, parameter editing and readback, command retries and device-initiated replies, conflicting addresses, string limits and delayed probes. Hardware validation of timing, memory use and device interoperability is still pending.
 
 ## References
 
@@ -119,4 +132,6 @@ Tested in a host Lua runtime: discovery, collapsed/expanded folders, numeric edi
 - [EdgeTX Lua reference](https://luadoc.edgetx.org/)
 - [Dynamic module loading](https://luadoc.edgetx.org/latest/programming/core-concepts/loading-code-modules-dynamically/)
 
-No license has been selected; add the intended license before public distribution.
+## License
+
+[MIT License](LICENSE)

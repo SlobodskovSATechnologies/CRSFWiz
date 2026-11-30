@@ -1,4 +1,4 @@
--- Shared monochrome LCD and key helpers. V1.1.0
+-- Shared monochrome LCD and key helpers. V1.1.1
 local W,H = LCD_W or 128,LCD_H or 64
 local ROWS = math.max(1, math.floor((H-18)/9))
 local function clamp(v,a,b) return math.max(a,math.min(b,v)) end
