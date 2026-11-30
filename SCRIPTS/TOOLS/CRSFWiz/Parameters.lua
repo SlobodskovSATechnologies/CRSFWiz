@@ -1,10 +1,11 @@
--- Parameter editor, loaded only while selected. V1.1.0
+-- Parameter editor, loaded only while selected. V1.1.1
 local C,G=...
 local HOST,PING,INFO,ENTRY,READ,WRITE=C.HOST,C.PING,C.INFO,C.ENTRY,C.READ,C.WRITE
-local PROBES,hx,bytes,push=C.PROBES,C.hx,C.bytes,C.push
+local hx,bytes,push=C.hx,C.bytes,C.push
 local W,ROWS,clamp,txt,header,foot,line,wrap,is=G.W,G.ROWS,G.clamp,G.txt,G.header,G.foot,G.line,G.wrap,G.is
 local TIMEOUT, RETRIES, BUSY_LIMIT = 500,3,300 -- 10 ms ticks
 local MAX_DATA = 4096 -- bounded assembled parameter; larger entries are reported
+local MAX_STRING = 56 -- 64 bytes minus framing (4), addresses/id (3) and NUL
 local TYPES = {[0]='UINT8','INT8','UINT16','INT16','UINT32','INT32',
   'TYPE06','TYPE07','FLOAT','SELECT','STRING','FOLDER','INFO','COMMAND'}
 local SHORT = {[0]='U8','I8','U16','I16','U32','I32','06','07','FLOAT','SEL','STR','DIR','INFO','CMD'}
@@ -90,11 +91,13 @@ local function decode(id,s)
     p.value,i=z(s,i)
     if t==10 then
       p.maxlen=string.byte(s,i)
-      -- WRITE has 3 address/id bytes; 55 bytes remain including NUL.
-      p.editable=p.value~=nil and p.maxlen~=nil and #p.value<=math.min(p.maxlen,54)
+      p.editable=p.value~=nil and p.maxlen~=nil and #p.value<=math.min(p.maxlen,MAX_STRING)
     end
   elseif t==13 then
     p.status,p.timeout=string.byte(s,i,i+1); p.info=z(s,i+2)
+    if p.timeout==nil or p.info==nil then
+      p.status=nil; p.note='Invalid command data'
+    end
   elseif t~=11 then
     p.note='Unknown type: read only'
     p.extra=string.sub(s,i,i+15)
@@ -118,14 +121,6 @@ local function beginDiscovery()
   S.mode='discover'; S.devices={}; S.byAddr={}; S.probe=1; S.next=getTime(); S.started=S.next
   S.dev=nil; S.params=nil; S.full=nil; S.rows=nil; S.req=nil; S.op=nil; S.p=nil; S.edit=nil
   S.message=''; resetList()
-end
-local function deviceInfo(d)
-  local dev=C.deviceInfo(d)
-  if not dev then return end
-  local existing=S.byAddr[dev.addr]
-  if existing then
-    existing.name=dev.name; existing.count=dev.count; existing.version=dev.version; existing.elrs=dev.elrs
-  else S.byAddr[dev.addr]=dev; S.devices[#S.devices+1]=dev end
 end
 local function visible()
   S.rows={}; local cut=nil
@@ -174,14 +169,14 @@ end
 local function request(id,cmd,action)
   S.req={id=id,chunk=0,buf='',expected=nil,tries=0,cmd=cmd or READ,action=action,blocked=getTime()}
 end
+local function finishScan()
+  S.req=nil; S.mode='tree'; buildTree()
+end
 local function scan(dev,preserve)
   S.dev=dev; S.params={}; S.full={}; S.rows={}
   if not preserve then S.closed={}; resetList() end
-  S.mode='scan'; S.err=0; S.rootMissing=false; S.scanId=0; S.op=nil; S.p=nil; S.edit=nil
-  request(0)
-end
-local function finishScan()
-  S.req=nil; S.mode='tree'; buildTree()
+  S.mode='scan'; S.err=0; S.scanId=0; S.op=nil; S.p=nil; S.edit=nil
+  if dev.count==0 then finishScan() else request(0) end
 end
 local function resultMessage(text)
   S.message=text; S.mode='result'; S.req=nil; S.op=nil; S.edit=nil
@@ -189,27 +184,55 @@ end
 local function schedulePoll(p)
   S.mode='command'; S.pollAt=getTime()+clamp((p.timeout or 5)*10,30,500)
 end
+local function commandStatus(p)
+  if not p or p.kind~=13 or p.status==nil then resultMessage('Command unverified'); return end
+  S.params[p.id]=p; S.p=p
+  if p.status==0 then resultMessage('READY: '..p.info)
+  elseif p.status==3 then
+    S.mode='cmdconfirm'; S.cmdOff=0; S.cmdLines={}; wrap(S.cmdLines,p.info)
+  elseif CMD[p.status] then schedulePoll(p)
+  else resultMessage('Unknown command status') end
+end
 local function finishRead(p)
   local r=S.req; local id=r.id; S.req=nil
   if S.mode=='scan' then
+    -- A device may omit the root entry while still providing numbered fields.
+    if id>0 and p and p.kind==127 then finishScan(); return end
     if p then S.params[id]=p
-    elseif id==0 then S.rootMissing=true
-    else S.err=S.err+1; S.params[id]={id=id,parent=0,name='Param '..id,note='No valid response'} end
+    elseif id>0 then S.err=S.err+1; S.params[id]={id=id,parent=0,name='Param '..id,note='No valid response'} end
     S.scanId=id+1
     if S.scanId>S.dev.count then finishScan() else request(S.scanId) end
   elseif S.mode=='verify' then
     local wanted=S.op.value
-    if p and p.kind==S.p.kind and p.value~=nil then
+    if p and p.kind==S.p.kind and p.editable then
       S.params[id]=p; S.p=p
       if p.value==wanted then resultMessage('Readback OK') else resultMessage('Value differs!') end
     else resultMessage('Write unverified') end
   elseif S.mode=='command' then
-    if not p or p.kind~=13 or p.status==nil then resultMessage('Command unverified'); return end
-    S.params[id]=p; S.p=p
-    if p.status==0 then resultMessage('READY: '..(p.info or ''))
-    elseif p.status==3 then S.mode='cmdconfirm'; S.cmdOff=0; S.cmdLines={}; local msg=p.info or ''; local n=math.floor((W-2)/6); repeat S.cmdLines[#S.cmdLines+1]=string.sub(msg,1,n); msg=string.sub(msg,n+1) until #msg==0
-    elseif p.status==1 or p.status==2 or p.status==4 or p.status==5 or p.status==6 then schedulePoll(p)
-    else resultMessage('Unknown command status') end
+    commandStatus(p)
+  end
+end
+local function receiveEntry(d)
+  local r=S.req
+  if (S.mode=='command' or S.mode=='cmdconfirm') and d[3]==S.p.id
+      and (not r or (r.action==6 and r.chunk==0 and not r.sent)) then
+    -- A status update may arrive between polls, including while the prompt is open.
+    if d[6] and d[6]%128~=13 then return end
+    if not d[6] and (not d[5] or d[4]==0) then return end
+    S.mode='command'; S.pollAt=nil; request(d[3]); r=S.req
+  elseif not r or not r.sent or d[3]~=r.id then return end
+  if r.expected~=nil and d[4]~=r.expected then return end
+  if #r.buf+#d-4>MAX_DATA then finishRead(nil); return end
+  r.buf=r.buf..bytes(d,5,#d)
+  if d[4]==0 then
+    finishRead(decode(r.id,r.buf))
+  else
+    r.chunk=r.chunk+1; r.expected=d[4]-1; r.sent=nil; r.tries=0
+    r.blocked=getTime()
+    if S.mode=='command' and S.dev.elrs then
+      -- ExpressLRS advances its pending command response one chunk per POLL.
+      r.cmd=WRITE; r.action=6
+    else r.cmd=READ end
   end
 end
 local function receive()
@@ -217,21 +240,13 @@ local function receive()
     local c,d=C.pop()
     if not c then break end
     if d and #d>=2 then
-      if c==INFO and (S.mode=='discover' or S.mode=='manualping') then deviceInfo(d)
-      elseif S.dev and d[2]==S.dev.addr and (d[1]==HOST or d[1]==0xEA or d[1]==0xEF) then
-        local r=S.req
-        if c==ENTRY and r and r.sent and #d>=4 and d[3]==r.id and (r.expected==nil or d[4]==r.expected) then
-          if #r.buf+#d-4>MAX_DATA then finishRead(nil)
-          else
-            r.buf=r.buf..bytes(d,5,#d)
-            if d[4]==0 then finishRead(decode(r.id,r.buf))
-            else
-              r.chunk=r.chunk+1; r.expected=d[4]-1; r.sent=nil; r.tries=0; r.blocked=getTime(); r.cmd=READ
-            end
-          end
+      if c==INFO and (S.mode=='discover' or S.mode=='manualping' or S.byAddr[d[2]]) then
+        local dev=C.recordDevice(S,d)
+        if dev and dev==S.dev and dev.conflict and (S.op or S.edit or S.mode=='confirm' or S.mode=='result') then
+          resultMessage('Address conflict: read only')
         end
-        -- 0x2D acknowledgement may be absent on legacy ELRS. Readback is
-        -- authoritative; no optimistic UI update and no blind write retry.
+      elseif c==ENTRY and #d>=4 and S.dev and d[2]==S.dev.addr and d[1]==HOST then
+        receiveEntry(d)
       end
     end
   end
@@ -243,8 +258,10 @@ local function sendRead(now)
   if r.sent then
     r.sent=nil; r.blocked=now
     if r.tries>=RETRIES then finishRead(nil); return end
-    -- Never automatically repeat START/CONFIRM/CANCEL after queueing.
-    if r.cmd==WRITE and r.action~=6 then r.cmd=READ end
+    -- A chunk-zero READ resets the command status on ExpressLRS.
+    if r.cmd==WRITE then
+      if r.chunk==0 then r.action=6 else r.cmd=READ end
+    end
   end
   local data={S.dev.addr,HOST,r.id,r.cmd==WRITE and r.action or r.chunk}
   if push(r.cmd,data) then r.sent=now; r.tries=r.tries+1
@@ -273,17 +290,12 @@ end
 local function tick()
   local now=getTime()
   if S.mode=='discover' then
-    if now>=S.next and S.probe<=#PROBES then
-      if push(PING,{PROBES[S.probe],HOST}) then S.probe=S.probe+1; S.next=now+70 end
-    end
-    if (S.probe>#PROBES and now>=S.next+350) or now-S.started>1500 then
-      S.mode='devices'; resetList()
-    end
+    if C.probeDevices(S,now) then S.mode='devices'; resetList() end
   elseif S.mode=='manualping' then
     if now>=S.next and not S.manualSent then
       if push(PING,{S.addr,HOST}) then S.manualSent=true; S.next=now+500 end
-    elseif S.manualSent and now>=S.next then S.mode='discover'; S.probe=#PROBES+1; S.next=now-350 end
-    if now-S.started>800 then S.mode='discover'; S.probe=#PROBES+1; S.next=now-350 end
+    end
+    if (S.manualSent and now>=S.next) or now-S.started>800 then S.mode='devices'; resetList() end
   elseif S.mode=='writing' then
     if push(WRITE,S.op.data) then S.mode='settle'; S.next=now+60
     elseif now-S.op.since>BUSY_LIMIT then resultMessage('Write not queued') end
@@ -321,8 +333,10 @@ local function openDetails(p)
 end
 local function openEdit()
   local p=S.p
-  if not p.editable or p.hidden then return end
   S.edit={value=p.value,mult=1,pos=1,char=false}; S.mode='edit'
+end
+local function canAct(p)
+  return not S.dev.conflict and not p.hidden and (p.editable or (p.kind==13 and p.status==0))
 end
 local function confirm(action)
   S.mode='confirm'; S.action=action; S.yes=false
@@ -355,7 +369,7 @@ local function editEvent(delta,enter,exit,page)
       e.pos=clamp(e.pos+delta,1,3+#v)
       if enter then
         if e.pos==1 then confirm('write')
-        elseif e.pos==2 and #v<math.min(p.maxlen,54) then e.value=v..' '
+        elseif e.pos==2 and #v<math.min(p.maxlen,MAX_STRING) then e.value=v..' '
         elseif e.pos==3 and #v>0 then e.value=string.sub(v,1,#v-1)
         elseif e.pos>=4 then e.char=true end
       end
@@ -373,12 +387,12 @@ local function draw()
   lcd.clear()
   local m=S.mode
   if m=='discover' or m=='manualping' then
-    header('CRSF Wizard V1.1.0'); line(2,'Discovering...',false); line(3,'Devices: '..#S.devices,false); foot('RTN: Stop')
+    header('CRSF Wizard V1.1.1'); line(2,'Discovering...',false); line(3,'Devices: '..#S.devices,false); foot('RTN: Stop')
   elseif m=='devices' then
-    header('V1.1.0 Devices: '..#S.devices)
+    header('V1.1.1 Devices: '..#S.devices)
     local n=#S.devices+1
     for i=1,ROWS do local k=S.off+i; local d=S.devices[k]
-      if d then line(i,hx(d.addr)..' '..d.name,k==S.sel)
+      if d then line(i,hx(d.addr)..(d.conflict and '! ' or ' ')..d.name,k==S.sel)
       elseif k==n then line(i,'> Manual address',k==S.sel) end
     end
     foot('ENT:Open PAGE:Scan')
@@ -404,7 +418,7 @@ local function draw()
   elseif m=='details' then
     header('Parameter '..S.p.id)
     for i=1,ROWS do if S.details[S.detailOff+i] then line(i,S.details[S.detailOff+i],false) end end
-    foot((not S.p.hidden and (S.p.editable or (S.p.kind==13 and S.p.status==0))) and 'ENT:Edit RTN:Back' or 'ROT:Scroll RTN:Back')
+    foot(S.dev.conflict and 'Addr clash: read only' or (canAct(S.p) and 'ENT:Edit RTN:Back' or 'ROT:Scroll RTN:Back'))
   elseif m=='edit' then
     local p,e=S.p,S.edit; header(p.name)
     if p.kind==10 then
@@ -440,6 +454,9 @@ local function draw()
 end
 local function run(event)
   if event==nil then return 0 end
+  local previous=S.mode
+  receive()
+  if previous~=S.mode then event=0 end -- A new screen needs a fresh keypress.
   local delta,enter,exit,page=G.events(event)
   local m=S.mode
   if m=='discover' or m=='manualping' then if exit then S.mode='devices'; resetList() end
@@ -466,8 +483,8 @@ local function run(event)
   elseif m=='details' then
     S.detailOff=clamp(S.detailOff+delta,0,math.max(0,#S.details-ROWS))
     if exit then S.mode='tree'
-    elseif enter and not S.p.hidden then
-      if S.p.kind==13 and S.p.status==0 then confirm('command') else openEdit() end
+    elseif enter and canAct(S.p) then
+      if S.p.kind==13 then confirm('command') else openEdit() end
     end
   elseif m=='edit' then editEvent(delta,enter,exit,page)
   elseif m=='confirm' then
@@ -480,8 +497,6 @@ local function run(event)
   elseif m=='command' then if exit and not (S.req and S.req.cmd==WRITE and S.req.action==5) then command(5) end
   elseif m=='result' then if enter or exit then scan(S.dev,true) end
   end
-  receive(); tick(); draw(); return 0
+  tick(); draw(); return 0
 end
--- Accept DEVICE_INFO during a manual directed probe as well.
--- The same receiver filters addresses, and discovery retains previous results.
 return {init=beginDiscovery,run=run}
